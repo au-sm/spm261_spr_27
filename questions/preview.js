@@ -324,15 +324,32 @@
     var t = e.target;
     if (t.closest('.pv-panel,.pv-gate,#askBtn,#askBackdrop,.ask-backdrop,.pulse-wrap,.poll-card,a,#btnPrev,#prevBtn,.navbtn.prev,[data-dir="prev"]')) return;
     var isNext = t.closest('#btnNext,#nextBtn,.navbtn.next,[data-dir="next"],.click-zone.right,#zoneRight,.dots button,.dots span,.dot');
-    var onDeck = t.closest('#deck');
-    if (isNext || onDeck){ e.preventDefault(); e.stopImmediatePropagation(); nudge(); }
+    if (isNext){ e.preventDefault(); e.stopImmediatePropagation(); nudge(); return; }
+    // In-slide controls (videos, embeds, reveal buttons, zoom) keep working; only a plain click on the slide is blocked.
+    if (t.closest('button,input,select,textarea,label,summary,details,video,audio,iframe,[role="button"],[onclick],[data-reveal],.zoom-controls,#zoomInBtn,#zoomOutBtn,#zoomResetBtn')) return;
+    if (t.closest('#deck')){ e.preventDefault(); e.stopImmediatePropagation(); nudge(); }
   }, true);
+  // Forward swipe and wheel-down are blocked too while the slide is locked.
+  var pvTouchX = null;
+  window.addEventListener('touchstart', function(e){ pvTouchX = e.touches && e.touches[0] ? e.touches[0].clientX : null; }, {capture:true, passive:true});
+  window.addEventListener('touchend', function(e){
+    if (pvTouchX === null || !blocked()) return;
+    if (e.target.closest && e.target.closest('.pv-panel,.pv-gate,#askBackdrop,.ask-backdrop')) return;
+    var dx = e.changedTouches[0].clientX - pvTouchX;
+    if (dx < -50){ e.stopImmediatePropagation(); nudge(); }
+  }, {capture:true, passive:true});
+  window.addEventListener('wheel', function(e){
+    if (!blocked() || e.deltaY <= 0) return;
+    if (e.target.closest && e.target.closest('.pv-panel,.pv-gate,#askBackdrop,.ask-backdrop,.notes-panel')) return;
+    e.stopImmediatePropagation();
+  }, {capture:true, passive:true});
 
   /* ---------- three dots count as the interaction on 'rating' slides ---------- */
   document.addEventListener('click', function(e){
     var b = e.target.closest && e.target.closest('.pulse-btn');
     if (!b || b.disabled || !pending || pending.answered || checkFor(cur).kind !== 'rating') return;
     pending.rating = b.getAttribute('data-reaction'); pending.answered = true;
+    setTimeout(function(){ try { b.blur(); } catch(e){} }, 0);  // so arrow keys keep working after the tap
     render(); maybeComplete();
   }, true);
 
