@@ -71,6 +71,12 @@
     '.pv-opt.right{background:rgba(46,160,67,.25);border-color:#2ea043;} .pv-opt.wrong{background:rgba(218,54,51,.25);border-color:#da3633;}' +
     '.pv-opt:disabled{cursor:default;}' +
     '.pv-why{margin-top:8px;font-size:13px;color:rgba(255,255,255,.75);}' +
+    '.pv-quiz{max-height:min(52vh,460px);overflow:auto;padding-right:4px;}' +
+    '.pv-qi{margin:0 0 12px;} .pv-qi .pv-q{margin-bottom:6px;} .pv-qi.miss .pv-q{color:#ff8a80;}' +
+    '.pv-opt.pick{border-color:#e3a72f;background:rgba(227,167,47,.2);}' +
+    '.pv-score{font-weight:700;margin:4px 0 0;} .pv-score.fail{color:#ff8a80;} .pv-score.pass{color:#56d364;}' +
+    '@keyframes pvGlow{0%,100%{box-shadow:0 0 0 0 rgba(227,167,47,0)}50%{box-shadow:0 0 0 6px rgba(227,167,47,.55)}}' +
+    '.pv-want .pulse-btn:not(:disabled){animation:pvGlow 1.4s ease-in-out infinite;}' +
     '.pv-panel textarea{width:100%;box-sizing:border-box;min-height:62px;resize:vertical;background:rgba(255,255,255,.07);color:#f2f3f5;border:1px solid rgba(255,255,255,.2);border-radius:8px;padding:8px 10px;font:14px system-ui,-apple-system,sans-serif;outline:none;}' +
     '.pv-panel textarea:focus{border-color:#e3a72f;}' +
     '.pv-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:8px;}' +
@@ -81,7 +87,7 @@
     '.pv-rate button.on{border-color:#e3a72f;background:rgba(227,167,47,.2);}' +
     '.pv-status{font:12px ui-monospace,Menlo,monospace;color:rgba(255,255,255,.65);}' +
     '.pv-status.ok{color:#56d364;}' +
-    '.pv-toast{position:fixed;left:50%;bottom:190px;transform:translateX(-50%);z-index:26;background:#da3633;color:#fff;padding:8px 14px;border-radius:999px;font:600 13px system-ui,-apple-system,sans-serif;opacity:0;transition:opacity .2s;pointer-events:none;}' +
+    '.pv-toast{position:fixed;left:50%;top:104px;transform:translateX(-50%);z-index:26;background:#da3633;color:#fff;padding:8px 14px;border-radius:999px;font:600 13px system-ui,-apple-system,sans-serif;opacity:0;transition:opacity .2s;pointer-events:none;}' +
     '.pv-toast.show{opacity:1;}' +
     '.pv-min{position:absolute;right:10px;top:8px;background:none;border:0;color:rgba(255,255,255,.55);font-size:16px;cursor:pointer;}' +
     '.pv-panel.collapsed .pv-body{display:none;} .pv-panel.collapsed .pv-top{margin-bottom:0;}' +
@@ -169,15 +175,35 @@
       body += '<p class="pv-q">' + esc(c.q) + '</p><textarea maxlength="1500" placeholder="Type your answer…"' + (r ? ' disabled' : '') + '>' + esc(val) + '</textarea>';
     } else if (c.kind === 'rating'){
       var rv = r ? r.rating : (pending && pending.rating);
-      body += '<p class="pv-q">' + esc(c.q || 'How clear was this slide?') + '</p><div class="pv-rate">' +
-        [['clear','🟢 Clear'],['somewhat','🟡 Somewhat'],['confusing','🔴 Confusing']].map(function(x){
-          return '<button type="button" data-r="' + x[0] + '"' + (rv === x[0] ? ' class="on"' : '') + (r ? ' disabled' : '') + '>' + x[1] + '</button>';
-        }).join('') + '</div>';
+      var lab = { green: '🟢 Clear', yellow: '🟡 A little fuzzy', red: '🔴 Lost' };
+      body += '<p class="pv-q">' + (rv ? ('You tapped ' + (lab[rv] || rv) + '.') : '↑ Tap one of the three dots at the top (Clear?) to go on.') + '</p>';
+    } else if (c.kind === 'quiz'){
+      var qz = r ? { picks: r.picks, graded: true, passed: true, score: r.score } : (pending ? pending.quiz : { picks: [], graded: false });
+      var need = Math.ceil((c.pass || 0.8) * c.questions.length);
+      body += '<p class="pv-q">' + esc(c.title || 'Reading check') + ' — get at least ' + need + ' of ' + c.questions.length + ' right to go on.</p><div class="pv-quiz">';
+      c.questions.forEach(function(qq, qi){
+        var pick = qz.picks[qi], miss = qz.graded && !qz.passed && pick !== qq.answer;
+        body += '<div class="pv-qi' + (miss ? ' miss' : '') + '"><p class="pv-q">' + (qi+1) + '. ' + esc(qq.q) + '</p><div class="pv-opts">';
+        qq.options.forEach(function(o, k){
+          var cls = '';
+          if (qz.graded && qz.passed){ if (k === qq.answer) cls = ' right'; else if (k === pick) cls = ' wrong'; }
+          else if (k === pick) cls = ' pick';
+          body += '<button type="button" class="pv-opt pv-qo' + cls + '" data-q="' + qi + '" data-k="' + k + '"' + ((r || (qz.graded && qz.passed)) ? ' disabled' : '') + '>' + esc(o) + '</button>';
+        });
+        body += '</div>' + (qz.graded && qz.passed && qq.why ? '<div class="pv-why">' + esc(qq.why) + '</div>' : '') + '</div>';
+      });
+      body += '</div>';
+      if (qz.graded){
+        var right = qz.score;
+        body += qz.passed ? '<p class="pv-score pass">✓ ' + right + ' of ' + c.questions.length + ' correct — passed.</p>'
+                          : '<p class="pv-score fail">' + right + ' of ' + c.questions.length + ' correct. You need ' + need + '. The questions marked in red are wrong — review the reading, change your answers and submit again.</p>';
+      }
     } else {
       body += '<p class="pv-q" style="font-weight:500">Take a moment with this slide.</p>';
     }
     body += '<div class="pv-row"><span class="pv-status"></span>' +
-      (c.kind === 'text' && !r ? '<button type="button" class="pv-btn pv-save">Save answer</button>' : '') + '</div>';
+      (c.kind === 'text' && !r ? '<button type="button" class="pv-btn pv-save">Save answer</button>' : '') +
+      (c.kind === 'quiz' && !r && !(pending && pending.quiz.passed) ? '<button type="button" class="pv-btn pv-submit">Submit answers</button>' : '') + '</div>';
     var collapsed = panel.classList.contains('collapsed');
     panel.innerHTML = head + '<div class="pv-body">' + body + '</div>';
     if (collapsed) panel.classList.add('collapsed');
@@ -194,9 +220,28 @@
         render(); maybeComplete();
       });
     });
-    if (c.kind === 'rating') panel.querySelectorAll('.pv-rate button').forEach(function(b){
-      b.addEventListener('click', function(){ if (!pending) return; pending.rating = b.getAttribute('data-r'); pending.answered = true; render(); maybeComplete(); });
-    });
+    document.body.classList.toggle('pv-want', c.kind === 'rating' && !!pending && !pending.answered);
+    if (c.kind === 'quiz' && pending){
+      panel.querySelectorAll('.pv-qo').forEach(function(b){
+        b.addEventListener('click', function(){
+          var qi = +b.getAttribute('data-q'); pending.quiz.picks[qi] = +b.getAttribute('data-k');
+          if (pending.quiz.graded && !pending.quiz.passed) pending.quiz.graded = false;
+          render();
+        });
+      });
+      var sb = panel.querySelector('.pv-submit');
+      if (sb) sb.addEventListener('click', function(){
+        var qz = pending.quiz, n = c.questions.length;
+        for (var i = 0; i < n; i++) if (qz.picks[i] == null){ showToast('Answer all ' + n + ' questions first.'); return; }
+        var right = c.questions.filter(function(qq, i){ return qz.picks[i] === qq.answer; }).length;
+        qz.attempts = (qz.attempts || 0) + 1; qz.graded = true; qz.score = right;
+        if (qz.firstScore == null) qz.firstScore = right;
+        qz.passed = right >= Math.ceil((c.pass || 0.8) * n);
+        if (qz.passed) pending.answered = true;
+        render(); maybeComplete();
+        var sc = panel.querySelector('.pv-score'); if (sc) sc.scrollIntoView({ block: 'nearest' });
+      });
+    }
     if (c.kind === 'text'){
       var ta = panel.querySelector('textarea'), sv = panel.querySelector('.pv-save');
       if (ta && pending) ta.addEventListener('input', function(){ pending.text = ta.value; });
@@ -214,7 +259,7 @@
     var n = slides().length;
     if (isDone(cur)){ st.textContent = cur === n-1 ? (state.done ? '✓ Preview complete — nice work!' : '✓ Done') : '✓ Done — go to the next slide →'; st.className = 'pv-status ok'; return; }
     var left = secondsLeft(), c = checkFor(cur);
-    var need = (c.kind === 'none' || (pending && pending.answered)) ? '' : (c.kind === 'mc' ? 'Choose an answer' : c.kind === 'text' ? 'Write and save your answer' : 'Rate this slide');
+    var need = (c.kind === 'none' || (pending && pending.answered)) ? '' : (c.kind === 'mc' ? 'Choose an answer' : c.kind === 'text' ? 'Write and save your answer' : c.kind === 'quiz' ? ('Pass the reading check (' + Math.round((c.pass || 0.8) * 100) + '%)') : 'Tap one of the three dots');
     st.className = 'pv-status';
     st.textContent = [need, left > 0 ? ('Next opens in ' + left + 's') : ''].filter(Boolean).join(' · ') || 'Ready';
   }
@@ -228,6 +273,7 @@
     if (c.kind === 'mc'){ rec.choice = pending.choice; rec.correct = pending.choice === c.answer; rec.question = c.q; rec.answer = c.options[pending.choice]; }
     if (c.kind === 'text'){ rec.question = c.q; rec.answer = pending.text; }
     if (c.kind === 'rating'){ rec.rating = pending.rating; }
+    if (c.kind === 'quiz'){ rec.picks = pending.quiz.picks.slice(); rec.score = pending.quiz.score; rec.firstScore = pending.quiz.firstScore; rec.attempts = pending.quiz.attempts; rec.outOf = c.questions.length; rec.question = c.title || 'Reading check'; rec.answer = pending.quiz.firstScore + '/' + c.questions.length + ' first try, passed on try ' + pending.quiz.attempts; }
     state.rec[cur] = rec;
     if (cur > state.maxDone) state.maxDone = cur;
     save(STORE_KEY, state);
@@ -253,7 +299,11 @@
       location.reload(); return;
     }
     cur = i; visibleMs = 0; lastTick = Date.now();
-    pending = isDone(i) ? null : { answered: false, choice: null, text: '', rating: null, attempts: 0 };
+    pending = isDone(i) ? null : { answered: false, choice: null, text: '', rating: null, attempts: 0, quiz: { picks: [], graded: false } };
+    if (pending && checkFor(i).kind === 'rating'){
+      var prior = null; try { prior = localStorage.getItem('spm261_pulse_reacted_' + location.pathname + '_s' + i); } catch(e){}
+      if (prior){ pending.rating = prior; pending.answered = true; }
+    }
     render(); maybeComplete();
   }
 
@@ -276,6 +326,14 @@
     var isNext = t.closest('#btnNext,#nextBtn,.navbtn.next,[data-dir="next"],.click-zone.right,#zoneRight,.dots button,.dots span,.dot');
     var onDeck = t.closest('#deck');
     if (isNext || onDeck){ e.preventDefault(); e.stopImmediatePropagation(); nudge(); }
+  }, true);
+
+  /* ---------- three dots count as the interaction on 'rating' slides ---------- */
+  document.addEventListener('click', function(e){
+    var b = e.target.closest && e.target.closest('.pulse-btn');
+    if (!b || b.disabled || !pending || pending.answered || checkFor(cur).kind !== 'rating') return;
+    pending.rating = b.getAttribute('data-reaction'); pending.answered = true;
+    render(); maybeComplete();
   }, true);
 
   /* ---------- timing (visible time only) ---------- */

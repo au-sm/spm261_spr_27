@@ -293,18 +293,21 @@ function handlePreview_(body){
     if (body.event === 'slide'){
       previewSheet_('PreviewLog', PREVIEW_LOG_HEAD).appendRow([new Date(), deck, user, name, sess,
         Number(body.slide) || '', cut_(body.title, 160), cut_(body.kind, 10), cut_(body.question, 300), cut_(body.answer, 1500),
-        body.correct === true ? 'yes' : body.correct === false ? 'no' : '', cut_(body.rating, 12), Number(body.seconds) || 0]);
+        body.kind === 'quiz' ? (body.firstScore + '/' + body.outOf + ' first try') : body.correct === true ? 'yes' : body.correct === false ? 'no' : '',
+        cut_(body.rating, 12), Number(body.seconds) || 0]);
       return { ok: true };
     }
     if (body.event === 'complete'){
       var recs = Array.isArray(body.records) ? body.records.slice(0, 120) : [];
       var total = Number(body.totalSlides) || recs.length;
-      var mc = recs.filter(function(r){ return r.kind === 'mc'; });
-      var mcRight = mc.filter(function(r){ return r.correct === true; }).length;
+      var mcStats = mcStats_(recs);
+      var mc = { length: mcStats.total };
+      var mcRight = mcStats.right;
       var written = recs.filter(function(r){ return r.kind === 'text'; });
       var secs = recs.reduce(function(s, r){ return s + (Number(r.seconds) || 0); }, 0);
       var detail = JSON.stringify(recs.map(function(r){
-        return { s: r.slide, t: cut_(r.title, 80), k: r.kind, sec: r.seconds, q: cut_(r.question, 200), a: cut_(r.answer, 800), ok: r.correct, r: r.rating };
+        return { s: r.slide, t: cut_(r.title, 80), k: r.kind, sec: r.seconds, q: cut_(r.question, 200), a: cut_(r.answer, 800), ok: r.correct, r: r.rating,
+                 quizFirst: r.firstScore, quizOutOf: r.outOf, quizTries: r.attempts };
       })).slice(0, 45000);
       previewSheet_('PreviewSummary', PREVIEW_SUM_HEAD).appendRow([new Date(), deck, user, name, sess,
         recs.length, total, Math.round(secs / 6) / 10, mcRight, mc.length, written.length,
@@ -320,11 +323,21 @@ function handlePreview_(body){
 /* Rule score /10: completion 5, multiple-choice accuracy 3, written answers 2. */
 function ruleScore_(recs, total){
   var done = Math.min(1, recs.length / Math.max(1, total));
-  var mc = recs.filter(function(r){ return r.kind === 'mc'; });
-  var acc = mc.length ? mc.filter(function(r){ return r.correct === true; }).length / mc.length : 1;
+  var st = mcStats_(recs);
+  var acc = st.total ? st.right / st.total : 1;
   var wr = recs.filter(function(r){ return r.kind === 'text'; });
   var wq = wr.length ? wr.filter(function(r){ return String(r.answer || '').trim().split(/\s+/).length >= 5; }).length / wr.length : 1;
   return Math.round((done * 5 + acc * 3 + wq * 2) * 10) / 10;
+}
+
+/* Multiple-choice accuracy on FIRST tries: single questions plus every question in a reading quiz. */
+function mcStats_(recs){
+  var right = 0, total = 0;
+  recs.forEach(function(r){
+    if (r.kind === 'mc'){ total += 1; if (r.correct === true) right += 1; }
+    if (r.kind === 'quiz'){ total += Number(r.outOf) || 0; right += Number(r.firstScore) || 0; }
+  });
+  return { right: right, total: total };
 }
 
 var AI_MODEL = 'claude-opus-5-5';
@@ -354,7 +367,8 @@ function callClaudeScore_(key, row, col){
   var system =
     'You grade how well a college student previewed an Introduction to Sport Management lecture deck before class. ' +
     'The deck forced one small check per slide (multiple choice, short written answer, or clarity rating) and a minimum reading time, ' +
-    'so completion alone is not proof of effort. Score out of 10: completion 5 points, multiple-choice accuracy 3 points, ' +
+    'so completion alone is not proof of effort. Reading quizzes needed 80% to pass and could be retried; quizFirst is the first-try score and quizTries the number of tries. ' +
+    'Score out of 10: completion 5 points, multiple-choice accuracy on first tries 3 points, ' +
     'quality and effort of written answers 2 points. Lower the written-answer points for blank-like, copied-from-the-question, ' +
     'off-topic or one-word answers. Flag possible rushing when most slides took only the minimum time and written answers are thin. ' +
     'Be fair and brief. The reason is one or two plain sentences the instructor can read quickly.';
