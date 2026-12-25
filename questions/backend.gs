@@ -59,6 +59,7 @@ function doPost(e){
   if (type === 'reaction') return json_(handleReaction_(body));
   if (type === 'poll_vote') return json_(handlePollVote_(body));
   if (type === 'poll_reset') return json_(handlePollReset_(body));
+  if (type === 'preview') return json_(handlePreview_(body));
   return json_(handle_(body));
 }
 
@@ -253,4 +254,151 @@ function pollResults_(params){
 
 function json_(obj){
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/* =====================================================================
+ * PREVIEW MODE (gated slides) -- tabs "PreviewLog", "PreviewSummary"
+ * ---------------------------------------------------------------------
+ * The deck sends {type:'preview', event:'slide'|'complete', ...}.
+ *  - 'slide'    -> one row per finished slide in PreviewLog
+ *  - 'complete' -> one row per finished deck in PreviewSummary, with a
+ *                  rule-based score (out of 10) filled in right away.
+ * AI SCORING (optional): add Script Property ANTHROPIC_API_KEY, then run
+ * scorePreviewsWithAI() from the editor (or run setupHourlyScoring() once
+ * to do it automatically every hour). It fills the AI columns for every
+ * summary row that doesn't have an AI score yet. Scores are suggestions:
+ * type "yes" in the "Approved" column for the ones you accept.
+ * ===================================================================== */
+
+var PREVIEW_LOG_HEAD = ['When','Deck','Username','Name','Session','Slide #','Slide Title','Check','Question','Answer','Correct?','Rating','Seconds'];
+var PREVIEW_SUM_HEAD = ['When','Deck','Username','Name','Session','Slides done','Total slides','Minutes (visible)','MC correct','MC total','Written answers','Rule score /10','AI score /10','AI effort','AI flags','AI reason','Approved','Detail (JSON)'];
+
+function previewSheet_(name, head){
+  var id = (PROPS.getProperty('SHEET_ID') || (typeof SPRING27_SHEET_ID !== 'undefined' ? SPRING27_SHEET_ID : ''));
+  if (!id) throw new Error('Missing Sheet ID');
+  var ss = SpreadsheetApp.openById(id);
+  var sh = ss.getSheetByName(name) || ss.insertSheet(name);
+  if (sh.getLastRow() === 0){ sh.appendRow(head); sh.setFrozenRows(1); }
+  return sh;
+}
+
+function cut_(v, n){ return String(v == null ? '' : v).slice(0, n); }
+
+function handlePreview_(body){
+  var lock = LockService.getScriptLock();
+  try { lock.waitLock(9000); } catch (err) { return { ok: false, error: 'busy' }; }
+  try {
+    var deck = cut_(body.deck, 160), user = cut_(body.username, 60).toLowerCase(), name = cut_(body.name, 120), sess = cut_(body.session, 40);
+    if (!user) return { ok: false, error: 'no_user' };
+    if (body.event === 'slide'){
+      previewSheet_('PreviewLog', PREVIEW_LOG_HEAD).appendRow([new Date(), deck, user, name, sess,
+        Number(body.slide) || '', cut_(body.title, 160), cut_(body.kind, 10), cut_(body.question, 300), cut_(body.answer, 1500),
+        body.correct === true ? 'yes' : body.correct === false ? 'no' : '', cut_(body.rating, 12), Number(body.seconds) || 0]);
+      return { ok: true };
+    }
+    if (body.event === 'complete'){
+      var recs = Array.isArray(body.records) ? body.records.slice(0, 120) : [];
+      var total = Number(body.totalSlides) || recs.length;
+      var mc = recs.filter(function(r){ return r.kind === 'mc'; });
+      var mcRight = mc.filter(function(r){ return r.correct === true; }).length;
+      var written = recs.filter(function(r){ return r.kind === 'text'; });
+      var secs = recs.reduce(function(s, r){ return s + (Number(r.seconds) || 0); }, 0);
+      var detail = JSON.stringify(recs.map(function(r){
+        return { s: r.slide, t: cut_(r.title, 80), k: r.kind, sec: r.seconds, q: cut_(r.question, 200), a: cut_(r.answer, 800), ok: r.correct, r: r.rating };
+      })).slice(0, 45000);
+      previewSheet_('PreviewSummary', PREVIEW_SUM_HEAD).appendRow([new Date(), deck, user, name, sess,
+        recs.length, total, Math.round(secs / 6) / 10, mcRight, mc.length, written.length,
+        ruleScore_(recs, total), '', '', '', '', '', detail]);
+      return { ok: true };
+    }
+    return { ok: false, error: 'bad_event' };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/* Rule score /10: completion 5, multiple-choice accuracy 3, written answers 2. */
+function ruleScore_(recs, total){
+  var done = Math.min(1, recs.length / Math.max(1, total));
+  var mc = recs.filter(function(r){ return r.kind === 'mc'; });
+  var acc = mc.length ? mc.filter(function(r){ return r.correct === true; }).length / mc.length : 1;
+  var wr = recs.filter(function(r){ return r.kind === 'text'; });
+  var wq = wr.length ? wr.filter(function(r){ return String(r.answer || '').trim().split(/\s+/).length >= 5; }).length / wr.length : 1;
+  return Math.round((done * 5 + acc * 3 + wq * 2) * 10) / 10;
+}
+
+var AI_MODEL = 'claude-opus-5-5';
+
+function scorePreviewsWithAI(){
+  var key = PROPS.getProperty('ANTHROPIC_API_KEY');
+  if (!key) throw new Error('Add Script Property ANTHROPIC_API_KEY first.');
+  var sh = previewSheet_('PreviewSummary', PREVIEW_SUM_HEAD);
+  var last = sh.getLastRow(); if (last < 2) return;
+  var data = sh.getRange(2, 1, last - 1, PREVIEW_SUM_HEAD.length).getValues();
+  var col = function(h){ return PREVIEW_SUM_HEAD.indexOf(h); };
+  var started = Date.now();
+  for (var i = 0; i < data.length; i++){
+    if (Date.now() - started > 5 * 60 * 1000) break;            // stay under the 6-minute Apps Script limit
+    var row = data[i];
+    if (row[col('AI score /10')] !== '' ) continue;
+    try {
+      var out = callClaudeScore_(key, row, col);
+      sh.getRange(i + 2, col('AI score /10') + 1, 1, 4).setValues([[out.score, out.effort, (out.flags || []).join('; '), out.reason]]);
+    } catch (err) {
+      sh.getRange(i + 2, col('AI reason') + 1).setValue('AI error: ' + String(err).slice(0, 300));
+    }
+  }
+}
+
+function callClaudeScore_(key, row, col){
+  var system =
+    'You grade how well a college student previewed an Introduction to Sport Management lecture deck before class. ' +
+    'The deck forced one small check per slide (multiple choice, short written answer, or clarity rating) and a minimum reading time, ' +
+    'so completion alone is not proof of effort. Score out of 10: completion 5 points, multiple-choice accuracy 3 points, ' +
+    'quality and effort of written answers 2 points. Lower the written-answer points for blank-like, copied-from-the-question, ' +
+    'off-topic or one-word answers. Flag possible rushing when most slides took only the minimum time and written answers are thin. ' +
+    'Be fair and brief. The reason is one or two plain sentences the instructor can read quickly.';
+  var user =
+    'Deck: ' + row[col('Deck')] + '\nSlides done: ' + row[col('Slides done')] + ' of ' + row[col('Total slides')] +
+    '\nVisible minutes: ' + row[col('Minutes (visible)')] + '\nMultiple choice correct: ' + row[col('MC correct')] + ' of ' + row[col('MC total')] +
+    '\nRule-based score: ' + row[col('Rule score /10')] +
+    '\nPer-slide record (s=slide, k=check type, sec=seconds, q=question, a=answer, ok=correct, r=rating):\n' + row[col('Detail (JSON)')];
+  var payload = {
+    model: AI_MODEL,
+    max_tokens: 2000,
+    output_config: {
+      effort: 'low',
+      format: { type: 'json_schema', schema: {
+        type: 'object',
+        properties: {
+          score: { type: 'number' },
+          effort: { type: 'string', enum: ['high', 'adequate', 'low'] },
+          flags: { type: 'array', items: { type: 'string' } },
+          reason: { type: 'string' }
+        },
+        required: ['score', 'effort', 'flags', 'reason'],
+        additionalProperties: false
+      } }
+    },
+    fallbacks: 'default',
+    system: system,
+    messages: [{ role: 'user', content: user }]
+  };
+  var res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    headers: { 'x-api-key': key, 'anthropic-version': '2026-10-21', 'anthropic-beta': 'server-side-fallback-2026-07-01' },
+    payload: JSON.stringify(payload)
+  });
+  var code = res.getResponseCode(), body = JSON.parse(res.getContentText());
+  if (code !== 200) throw new Error('HTTP ' + code + ' ' + (body.error && body.error.message || ''));
+  if (body.stop_reason === 'refusal') throw new Error('declined');
+  var text = (body.content || []).filter(function(b){ return b.type === 'text'; }).map(function(b){ return b.text; }).join('');
+  var out = JSON.parse(text);
+  out.score = Math.max(0, Math.min(10, Math.round(Number(out.score) * 10) / 10));
+  return out;
+}
+
+function setupHourlyScoring(){
+  ScriptApp.getProjectTriggers().forEach(function(t){ if (t.getHandlerFunction() === 'scorePreviewsWithAI') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('scorePreviewsWithAI').timeBased().everyHours(1).create();
 }
