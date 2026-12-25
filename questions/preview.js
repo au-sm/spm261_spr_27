@@ -108,6 +108,7 @@
     '.pv-status.ok{color:#56d364;}' +
     '.pv-toast{position:fixed;left:50%;top:104px;transform:translateX(-50%);z-index:26;background:#da3633;color:#fff;padding:8px 14px;border-radius:999px;font:600 13px system-ui,-apple-system,sans-serif;opacity:0;transition:opacity .2s;pointer-events:none;}' +
     '.pv-toast.show{opacity:1;}' +
+    '.pv-top{cursor:move;touch-action:none;user-select:none;-webkit-user-select:none;padding-right:28px;}.pv-grip{opacity:.55;margin-right:6px;letter-spacing:-1px;}.pv-panel.dragging{opacity:.85;transition:none;}' +
     '.pv-min{position:absolute;right:10px;top:8px;background:none;border:0;color:rgba(255,255,255,.55);font-size:16px;cursor:pointer;}' +
     '.pv-panel.collapsed .pv-body{display:none;} .pv-panel.collapsed .pv-top{margin-bottom:0;}' +
     '.pv-gate{position:fixed;inset:0;z-index:60;background:rgba(8,10,16,.82);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:20px;}' +
@@ -164,6 +165,44 @@
     panel.addEventListener(t, function(e){ e.stopPropagation(); });
   });
 
+  /* ---------- drag the panel by its top bar (position kept across slides and decks) ---------- */
+  var POS_KEY = 'spm261_preview_pos';
+  function clampPos(x, y){
+    var w = panel.offsetWidth, h = panel.offsetHeight;
+    return { x: Math.min(Math.max(0, x), Math.max(0, innerWidth - w)), y: Math.min(Math.max(0, y), Math.max(0, innerHeight - Math.min(h, 60))) };
+  }
+  function placePanel(x, y){
+    var c = clampPos(x, y);
+    panel.style.left = c.x + 'px'; panel.style.top = c.y + 'px'; panel.style.bottom = 'auto'; panel.style.transform = 'none';
+    return c;
+  }
+  function resetPanel(){ panel.style.left = panel.style.top = panel.style.bottom = panel.style.transform = ''; try { localStorage.removeItem(POS_KEY); } catch(e){} }
+  function restorePanel(){
+    try { var p = JSON.parse(localStorage.getItem(POS_KEY) || 'null'); if (p && isFinite(p.x) && isFinite(p.y)) placePanel(p.x, p.y); } catch(e){}
+  }
+  (function(){
+    var drag = null;
+    panel.addEventListener('pointerdown', function(e){
+      var top = e.target.closest && e.target.closest('.pv-top');
+      if (!top || e.button > 0) return;
+      var r = panel.getBoundingClientRect();
+      drag = { dx: e.clientX - r.left, dy: e.clientY - r.top, id: e.pointerId };
+      placePanel(r.left, r.top); panel.classList.add('dragging');
+      try { panel.setPointerCapture(e.pointerId); } catch(err){}
+      e.preventDefault();
+    });
+    panel.addEventListener('pointermove', function(e){ if (drag && e.pointerId === drag.id) placePanel(e.clientX - drag.dx, e.clientY - drag.dy); });
+    function end(e){
+      if (!drag || e.pointerId !== drag.id) return;
+      drag = null; panel.classList.remove('dragging');
+      var r = panel.getBoundingClientRect();
+      try { localStorage.setItem(POS_KEY, JSON.stringify({ x: r.left, y: r.top })); } catch(err){}
+    }
+    panel.addEventListener('pointerup', end); panel.addEventListener('pointercancel', end);
+    panel.addEventListener('dblclick', function(e){ if (e.target.closest && e.target.closest('.pv-top')) resetPanel(); });
+    window.addEventListener('resize', function(){ if (panel.style.top) { var r = panel.getBoundingClientRect(); placePanel(r.left, r.top); } });
+  })();
+
   var cur = -1, visibleMs = 0, lastTick = 0, pending = null, timer = null;
   function isDone(i){ return !!state.rec[i] || i <= state.maxDone; }
   function unlockedThrough(){ return state.maxDone + 1; }  // highest slide index a student may view
@@ -176,7 +215,7 @@
   function render(){
     var n = slides().length, c = checkFor(cur);
     var doneCount = Object.keys(state.rec).length;
-    var head = '<div class="pv-top"><span>Preview check · slide ' + (cur+1) + ' of ' + n + '</span><span class="pv-prog">' + doneCount + ' / ' + n + ' done</span></div><button class="pv-min" type="button" aria-label="Minimize">–</button>';
+    var head = '<div class="pv-top" title="Drag to move · double-click to reset"><span><span class="pv-grip">⠿</span>Preview check · slide ' + (cur+1) + ' of ' + n + '</span><span class="pv-prog">' + doneCount + ' / ' + n + ' done</span></div><button class="pv-min" type="button" aria-label="Minimize">–</button>';
     var body = '';
     var r = state.rec[cur];
     if (c.kind === 'mc'){
@@ -234,6 +273,7 @@
     if (collapsed){ panel.classList.add('collapsed'); panel.querySelector('.pv-min').textContent = '+'; }
     wire(c);
     tickStatus();
+    if (panel.style.top && panel.isConnected){ var pr = panel.getBoundingClientRect(); placePanel(pr.left, Math.min(pr.top, innerHeight - pr.height - 8)); }
   }
 
   function wire(c){
@@ -394,7 +434,7 @@
     new MutationObserver(onSlide).observe(deckEl, { subtree: true, attributes: true, attributeFilter: ['class'] });
     lastTick = Date.now(); timer = setInterval(tick, 500);
     document.addEventListener('visibilitychange', function(){ lastTick = Date.now(); });
-    onSlide();
+    onSlide(); restorePanel();
   }
   if (user) start(); else signIn(start);
 })();
