@@ -66,8 +66,8 @@
     var c = CHECKS[i+1];
     if (c) return c;
     var el = slides()[i], n = slides().length;
-    if (i === 0 || i === n-1 || wordCount(el) < 12) return { kind: 'none' };
-    return { kind: 'rating' };
+    // Slides without their own check only need the viewing time (no three-dot tap).
+    return { kind: 'none' };
   }
   function minSeconds(i){
     var c = checkFor(i);
