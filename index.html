@@ -121,8 +121,10 @@
    Locked links open the deck instead. ?present=1 shows every PDF. */
 (function(){
   if (/[?&]present=1\b/.test(location.search)) return;
+  var NO_PREVIEW = ['week1', 'week1-3'];
   document.querySelectorAll('a.pdf-link').forEach(function(a){
     var href = a.getAttribute('href') || '', id = href.split('/')[0], st = null;
+    if (NO_PREVIEW.indexOf(id) !== -1) return;  // decks without preview mode keep an open PDF
     try { st = JSON.parse(localStorage.getItem('spm261_preview_' + id) || 'null'); } catch(e){}
     if (st && st.done) return;
     a.removeAttribute('download');
