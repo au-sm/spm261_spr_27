@@ -22,6 +22,7 @@
   .weeks .label{font-size:18px;font-weight:600;flex:1;}
   .weeks .arrow{color:var(--muted);font-size:18px;}
   .weeks .pdf-link{flex:none;font-family:ui-monospace,Menlo,monospace;font-size:11px;color:var(--muted);text-decoration:none;border:1px solid var(--rule);border-radius:20px;padding:4px 10px;white-space:nowrap;}
+  .weeks .pdf-link.locked{opacity:.6;}
   .weeks .pdf-link:hover{border-color:var(--accent);color:var(--accent);}
   footer{margin-top:48px;color:var(--muted);font-size:13px;}
 </style>
@@ -123,5 +124,22 @@
   </ul>
   <footer>More weeks will be added here as the course progresses.</footer>
 </div>
+<script>
+/* Slides PDFs unlock after a student reviews every slide of that deck (preview mode).
+   Locked links open the deck instead. ?present=1 shows every PDF. */
+(function(){
+  if (/[?&]present=1\b/.test(location.search)) return;
+  document.querySelectorAll('a.pdf-link').forEach(function(a){
+    var href = a.getAttribute('href') || '', id = href.split('/')[0], st = null;
+    try { st = JSON.parse(localStorage.getItem('spm261_preview_' + id) || 'null'); } catch(e){}
+    if (st && st.done) return;
+    a.removeAttribute('download');
+    a.setAttribute('href', id + '/');
+    a.classList.add('locked');
+    a.textContent = '\uD83D\uDD12 PDF';
+    a.title = 'Review every slide in this deck to unlock its PDF';
+  });
+})();
+</script>
 </body>
 </html>

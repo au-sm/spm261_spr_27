@@ -43,6 +43,25 @@
   function freshState(){ return { session: Date.now().toString(36) + Math.random().toString(36).slice(2,6), maxDone: -1, rec: {}, started: new Date().toISOString(), done: false }; }
   if (!state || !state.rec) state = freshState();
 
+  /* ---------- slides PDF unlocks only after every slide is reviewed ---------- */
+  var pdfHref = null;
+  function pdfLinks(){ return [].slice.call(document.querySelectorAll('a[href$=".pdf"],a[href*=".pdf?"],a[data-pv-href]')).filter(function(a){ return !a.classList.contains('pv-pdf'); }); }
+  function syncPdf(){
+    pdfLinks().forEach(function(a){
+      if (!a.hasAttribute('data-pv-href')) a.setAttribute('data-pv-href', a.getAttribute('href'));
+      if (!pdfHref) pdfHref = a.getAttribute('data-pv-href');
+      if (state.done){ a.setAttribute('href', a.getAttribute('data-pv-href')); a.classList.remove('pv-pdf-locked'); a.removeAttribute('aria-disabled'); a.title = 'Download this deck as a PDF'; }
+      else { a.removeAttribute('href'); a.classList.add('pv-pdf-locked'); a.setAttribute('aria-disabled', 'true'); a.title = 'Review every slide to unlock the PDF'; }
+    });
+  }
+  document.addEventListener('click', function(e){
+    var a = e.target.closest && e.target.closest('.pv-pdf-locked');
+    if (!a) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    showToast('Review every slide to unlock the PDF');
+  }, true);
+  syncPdf();
+
   function checkFor(i){
     var c = CHECKS[i+1];
     if (c) return c;
@@ -97,6 +116,8 @@
     '.pv-card input{width:100%;box-sizing:border-box;margin-bottom:10px;padding:10px 12px;border:1px solid #d8d9de;border-radius:8px;font:14px system-ui,-apple-system,sans-serif;}' +
     '.pv-card .pv-btn{width:100%;padding:11px;background:#b3261e;color:#fff;}' +
     '.pv-card .pv-err{color:#b3261e;font-size:12.5px;min-height:16px;margin:0 0 8px;}' +
+    '.pv-pdf-locked{opacity:.5;cursor:not-allowed!important;}.pv-pdf-locked::before{content:"\\1F512  ";}' +
+    'a.pv-btn.pv-pdf{display:inline-block;text-decoration:none;background:#e3a72f;color:#14161c;}' +
     '@media print{.pv-panel,.pv-toast,.pv-gate{display:none!important;}}';
   document.head.appendChild(css);
 
@@ -204,9 +225,13 @@
     body += '<div class="pv-row"><span class="pv-status"></span>' +
       (c.kind === 'text' && !r ? '<button type="button" class="pv-btn pv-save">Save answer</button>' : '') +
       (c.kind === 'quiz' && !r && !(pending && pending.quiz.passed) ? '<button type="button" class="pv-btn pv-submit">Submit answers</button>' : '') + '</div>';
+    if (state.done && cur === n-1){
+      var href = pdfHref || ('SPM261_' + DECK_ID.replace(/^w/, 'W') + '_Slides.pdf');
+      body += '<div class="pv-row"><span class="pv-status ok">The slides PDF is unlocked.</span><a class="pv-btn pv-pdf" href="' + esc(href) + '" download>Download PDF</a></div>';
+    }
     var collapsed = panel.classList.contains('collapsed');
     panel.innerHTML = head + '<div class="pv-body">' + body + '</div>';
-    if (collapsed) panel.classList.add('collapsed');
+    if (collapsed){ panel.classList.add('collapsed'); panel.querySelector('.pv-min').textContent = '+'; }
     wire(c);
     tickStatus();
   }
@@ -284,6 +309,7 @@
 
   function finish(){
     state.done = true; state.completedAt = new Date().toISOString(); save(STORE_KEY, state);
+    syncPdf();
     var recs = Object.keys(state.rec).map(function(k){ return state.rec[k]; }).sort(function(a,b){ return a.slide - b.slide; });
     var p = base(); p.event = 'complete'; p.totalSlides = slides().length; p.started = state.started; p.completedAt = state.completedAt;
     p.totalSeconds = recs.reduce(function(s, r){ return s + (r.seconds || 0); }, 0);
@@ -304,6 +330,8 @@
       var prior = null; try { prior = localStorage.getItem('spm261_pulse_reacted_' + location.pathname + '_s' + i); } catch(e){}
       if (prior){ pending.rating = prior; pending.answered = true; }
     }
+    // A minimized box opens again on any slide that has a question to answer.
+    if (pending && /^(mc|text|quiz)$/.test(checkFor(i).kind)) panel.classList.remove('collapsed');
     render(); maybeComplete();
   }
 
