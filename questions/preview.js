@@ -211,6 +211,10 @@
 
   function secondsLeft(){ return Math.max(0, Math.ceil(minSeconds(cur) - visibleMs/1000)); }
   function ready(){ return isDone(cur) || (pending && pending.answered && secondsLeft() === 0); }
+  // Lines that appear one click at a time (.step without .on). Clicks that reveal them always go through,
+  // and the slide's check stays hidden until every line is showing.
+  function hiddenSteps(){ var el = slides()[cur]; return el ? el.querySelectorAll('.step:not(.on)').length : 0; }
+  var lastHidden = -1;
 
   function render(){
     var n = slides().length, c = checkFor(cur);
@@ -218,7 +222,10 @@
     var head = '<div class="pv-top" title="Drag to move · double-click to reset"><span><span class="pv-grip">⠿</span>Preview check · slide ' + (cur+1) + ' of ' + n + '</span><span class="pv-prog">' + doneCount + ' / ' + n + ' done</span></div><button class="pv-min" type="button" aria-label="Minimize">–</button>';
     var body = '';
     var r = state.rec[cur];
-    if (c.kind === 'mc'){
+    lastHidden = hiddenSteps();
+    if (!r && lastHidden > 0 && c.kind !== 'none'){
+      body += '<p class="pv-q" style="font-weight:500">Click through the whole slide first (Next or →). The question appears after the last point.</p>';
+    } else if (c.kind === 'mc'){
       body += '<p class="pv-q">' + esc(c.q) + '</p><div class="pv-opts">';
       c.options.forEach(function(o, k){
         var cls = '';
@@ -324,6 +331,7 @@
     var n = slides().length;
     if (isDone(cur)){ st.textContent = cur === n-1 ? (state.done ? '✓ Preview complete — nice work!' : '✓ Done') : '✓ Done — go to the next slide →'; st.className = 'pv-status ok'; return; }
     var left = secondsLeft(), c = checkFor(cur);
+    if (hiddenSteps() > 0 && c.kind !== 'none'){ st.className = 'pv-status'; st.textContent = 'Reveal every point on the slide first'; return; }
     var need = (c.kind === 'none' || (pending && pending.answered)) ? '' : (c.kind === 'mc' ? 'Choose an answer' : c.kind === 'text' ? 'Write and save your answer' : c.kind === 'quiz' ? ('Pass the reading check (' + Math.round((c.pass || 0.8) * 100) + '%)') : 'Tap one of the three dots');
     st.className = 'pv-status';
     st.textContent = [need, left > 0 ? ('Next opens in ' + left + 's') : ''].filter(Boolean).join(' · ') || 'Ready';
@@ -358,7 +366,8 @@
   }
 
   function onSlide(){
-    var i = currentIdx(); if (i < 0 || i === cur) return;
+    var i = currentIdx(); if (i < 0) return;
+    if (i === cur){ if (hiddenSteps() !== lastHidden) render(); return; }
     // Jumping ahead (hash, End key, dots) past the unlocked range bounces back.
     if (i > unlockedThrough()){
       location.replace(location.pathname + location.search + '#s' + (unlockedThrough()+1));
@@ -376,7 +385,7 @@
   }
 
   /* ---------- navigation lock (capture phase, before the deck's own handlers) ---------- */
-  function blocked(){ return cur >= 0 && !ready(); }
+  function blocked(){ return cur >= 0 && hiddenSteps() === 0 && !ready(); }
   function nudge(){
     var c = checkFor(cur), left = secondsLeft();
     showToast(pending && !pending.answered && c.kind !== 'none' ? 'Finish the preview check first' : ('Next slide opens in ' + left + 's'));
