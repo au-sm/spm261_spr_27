@@ -144,7 +144,7 @@
     return '<tr>' +
       '<td class="name-cell">'+escapeHTML(student.name)+'</td>' +
       '<td class="coins-cell">'+coinsHTML +
-        (writable ? '<div class="grant-row"><button type="button" class="btn-ghost btn-small grant-btn" data-student="'+student.id+'">+ Grant coin</button></div>' : '') +
+        (writable && !student.preset ? '<div class="grant-row"><button type="button" class="btn-ghost btn-small grant-btn" data-student="'+student.id+'">+ Grant coin</button></div>' : '') +
       '</td>' +
       '<td class="value-cell num">'+fmtPts(heldVal)+' pts</td>' +
       '<td class="banked-cell num">'+fmtPts(student.banked)+' pts</td>' +
@@ -210,27 +210,30 @@
 
   /* preset roster (window.PRESET_ROSTER): names show for everyone right away; the first
      teacher sign-in saves any that are not on the server yet, so coins can be granted */
+  // The preset list is only a starting point: once the server holds any student, it is ignored,
+  // so a removed student never comes back and every row on screen is a real, grantable one.
   function missingPreset(students){
-    var have = {}; students.forEach(function(s){ if(!s.preset) have[s.name] = 1; });
-    return (window.PRESET_ROSTER || []).filter(function(n){ return !have[n]; });
+    if(students.some(function(s){ return !s.preset; })) return [];
+    return (window.PRESET_ROSTER || []).slice();
   }
   function withPreset(real){
-    var byName = {}; real.forEach(function(s){ byName[s.name] = s; });
-    var out = (window.PRESET_ROSTER || []).map(function(n){
-      return byName[n] || { id:'preset-' + n, name:n, banked:0, coins:[], preset:true };
-    });
-    var pre = {}; (window.PRESET_ROSTER || []).forEach(function(n){ pre[n] = 1; });
-    return out.concat(real.filter(function(s){ return !pre[s.name]; }));
+    var P = window.PRESET_ROSTER || [];
+    if(!real.length) return P.map(function(n){ return { id:'preset-' + n, name:n, banked:0, coins:[], preset:true }; });
+    var rank = function(s){ var i = P.indexOf(s.name); return i < 0 ? P.length : i; };
+    return real.slice().sort(function(x, y){ return rank(x) - rank(y); });   // class-list order on screen
   }
+  var savingPreset = false;
   function savePreset(){
+    if(savingPreset) return;
     var miss = missingPreset(state.students || []); if(!miss.length) return;
+    savingPreset = true;
     var i = 0;
     (function next(){
-      if(i >= miss.length){ refresh(); showToast('Class roster saved.'); return; }
+      if(i >= miss.length){ savingPreset = false; refresh(); showToast('Class roster saved.'); return; }
       apiPost('addStudent', {name: miss[i]}).then(function(res){
         if(res && res.ok){ state = toStateShape(res); i++; next(); }
-        else showToast('Could not save the roster: ' + ((res && res.error) || 'unknown error'));
-      }).catch(function(){ showToast('Could not reach the server.'); });
+        else { savingPreset = false; showToast('Could not save the roster: ' + ((res && res.error) || 'unknown error')); }
+      }).catch(function(){ savingPreset = false; showToast('Could not reach the server.'); });
     })();
   }
 
