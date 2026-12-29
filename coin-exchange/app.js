@@ -199,33 +199,36 @@
             '<input id="newStudentName" type="text" placeholder="Student name" required>' +
             '<button type="submit" class="btn-primary">Add student</button>' +
           '</form>') : '') +
-        '</div>' + presetButton(students, writable) + rosterSection +
+        '</div>' + rosterSection +
       '</section>' +
       '<p class="foot-note">Each coin you are given starts at a set number of points. From then on it rides Bitcoin: your coin’s value swings <strong>'+LEVERAGE+'&times;</strong> Bitcoin’s move since you got it, so a 3% Bitcoin day moves your coin '+(3*LEVERAGE)+'% (it never drops below 0). ' +
       'Past days are locked at their closing value; today’s value tracks Bitcoin live. When a coin is sold, its current value is banked for you; a coin you keep holding stays in the market.</p>' +
     '</div>';
   }
 
-  /* preset roster (window.PRESET_ROSTER): one click adds every name not yet on the roster */
+  /* preset roster (window.PRESET_ROSTER): names show for everyone right away; the first
+     teacher sign-in saves any that are not on the server yet, so coins can be granted */
   function missingPreset(students){
-    var have = {}; students.forEach(function(s){ have[s.name] = 1; });
+    var have = {}; students.forEach(function(s){ if(!s.preset) have[s.name] = 1; });
     return (window.PRESET_ROSTER || []).filter(function(n){ return !have[n]; });
   }
-  function presetButton(students, writable){
-    var miss = missingPreset(students);
-    if(!writable || !miss.length) return '';
-    return '<div class="preset-roster"><button type="button" class="btn-primary" id="addPreset">Add the class roster (' + miss.length + ' student' + (miss.length===1?'':'s') + ')</button></div>';
+  function withPreset(real){
+    var byName = {}; real.forEach(function(s){ byName[s.name] = s; });
+    var out = (window.PRESET_ROSTER || []).map(function(n){
+      return byName[n] || { id:'preset-' + n, name:n, banked:0, coins:[], preset:true };
+    });
+    var pre = {}; (window.PRESET_ROSTER || []).forEach(function(n){ pre[n] = 1; });
+    return out.concat(real.filter(function(s){ return !pre[s.name]; }));
   }
-  function addPreset(btn){
+  function savePreset(){
     var miss = missingPreset(state.students || []); if(!miss.length) return;
-    btn.disabled = true; var i = 0;
+    var i = 0;
     (function next(){
-      if(i >= miss.length){ refresh(); showToast('Roster added.'); return; }
-      btn.textContent = 'Adding ' + (i+1) + ' of ' + miss.length + '…';
+      if(i >= miss.length){ refresh(); showToast('Class roster saved.'); return; }
       apiPost('addStudent', {name: miss[i]}).then(function(res){
         if(res && res.ok){ state = toStateShape(res); i++; next(); }
-        else { showToast('Could not save: ' + ((res && res.error) || 'unknown error')); render(); }
-      }).catch(function(){ showToast('Could not reach the server.'); render(); });
+        else showToast('Could not save the roster: ' + ((res && res.error) || 'unknown error'));
+      }).catch(function(){ showToast('Could not reach the server.'); });
     })();
   }
 
@@ -246,7 +249,7 @@
     if(res && Number(res.leverage) > 0) LEVERAGE = Number(res.leverage);
     return {
       market:{ index:res.index, btc:res.btc, startPrice:res.startPrice, history:res.history||[] },
-      students:res.students||[]
+      students:withPreset(res.students||[])
     };
   }
 
@@ -272,7 +275,7 @@
     try{ sessionStorage.setItem(PW_KEY, pw); }catch(e){}
     // verify with a no-op action
     apiPost('ping').then(function(res){
-      if(res && res.ok){ refresh(); showToast('Signed in.'); }
+      if(res && res.ok){ if(res.students) state = toStateShape(res); showToast('Signed in.'); render(); savePreset(); }
       else { pw=null; try{sessionStorage.removeItem(PW_KEY);}catch(e){} showToast('Wrong password.'); render(); }
     }).catch(function(){ showToast('Could not reach the server.'); });
   }
@@ -297,7 +300,6 @@
     var si = document.getElementById('signIn'); if(si) si.addEventListener('click', signIn);
     var so = document.getElementById('signOut'); if(so) so.addEventListener('click', signOut);
 
-    var ap = document.getElementById('addPreset'); if(ap) ap.addEventListener('click', function(){ addPreset(ap); });
     var addForm = document.getElementById('addStudentForm');
     if(addForm) addForm.addEventListener('submit', function(e){
       e.preventDefault();
@@ -363,5 +365,5 @@
     return;
   }
   appEl.innerHTML = '<div class="shell"><div class="loading">Loading the exchange…</div></div>';
-  refresh();
+  refresh().then(function(){ if(pw) savePreset(); });
 })();
