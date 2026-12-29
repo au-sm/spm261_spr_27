@@ -168,3 +168,5 @@ table.ledger{width:100%;border-collapse:collapse;min-width:640px;}
   .ledger-wrap{border-radius:10px;}
   .roster-head{align-items:flex-start;}
 }
+
+.preset-roster{margin:0 0 14px}

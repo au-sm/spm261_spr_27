@@ -199,11 +199,34 @@
             '<input id="newStudentName" type="text" placeholder="Student name" required>' +
             '<button type="submit" class="btn-primary">Add student</button>' +
           '</form>') : '') +
-        '</div>' + rosterSection +
+        '</div>' + presetButton(students, writable) + rosterSection +
       '</section>' +
       '<p class="foot-note">Each coin you are given starts at a set number of points. From then on it rides Bitcoin: your coin’s value swings <strong>'+LEVERAGE+'&times;</strong> Bitcoin’s move since you got it, so a 3% Bitcoin day moves your coin '+(3*LEVERAGE)+'% (it never drops below 0). ' +
       'Past days are locked at their closing value; today’s value tracks Bitcoin live. When a coin is sold, its current value is banked for you; a coin you keep holding stays in the market.</p>' +
     '</div>';
+  }
+
+  /* preset roster (window.PRESET_ROSTER): one click adds every name not yet on the roster */
+  function missingPreset(students){
+    var have = {}; students.forEach(function(s){ have[s.name] = 1; });
+    return (window.PRESET_ROSTER || []).filter(function(n){ return !have[n]; });
+  }
+  function presetButton(students, writable){
+    var miss = missingPreset(students);
+    if(!writable || !miss.length) return '';
+    return '<div class="preset-roster"><button type="button" class="btn-primary" id="addPreset">Add the class roster (' + miss.length + ' student' + (miss.length===1?'':'s') + ')</button></div>';
+  }
+  function addPreset(btn){
+    var miss = missingPreset(state.students || []); if(!miss.length) return;
+    btn.disabled = true; var i = 0;
+    (function next(){
+      if(i >= miss.length){ refresh(); showToast('Roster added.'); return; }
+      btn.textContent = 'Adding ' + (i+1) + ' of ' + miss.length + '…';
+      apiPost('addStudent', {name: miss[i]}).then(function(res){
+        if(res && res.ok){ state = toStateShape(res); i++; next(); }
+        else { showToast('Could not save: ' + ((res && res.error) || 'unknown error')); render(); }
+      }).catch(function(){ showToast('Could not reach the server.'); render(); });
+    })();
   }
 
   /* ---------- data layer ---------- */
@@ -274,6 +297,7 @@
     var si = document.getElementById('signIn'); if(si) si.addEventListener('click', signIn);
     var so = document.getElementById('signOut'); if(so) so.addEventListener('click', signOut);
 
+    var ap = document.getElementById('addPreset'); if(ap) ap.addEventListener('click', function(){ addPreset(ap); });
     var addForm = document.getElementById('addStudentForm');
     if(addForm) addForm.addEventListener('submit', function(e){
       e.preventDefault();
