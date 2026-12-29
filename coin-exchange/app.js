@@ -199,7 +199,8 @@
           '<form class="add-student" id="addStudentForm">' +
             '<input id="newStudentName" type="text" placeholder="Student name" required>' +
             '<button type="submit" class="btn-primary">Add student</button>' +
-          '</form>') : '') +
+          '</form>' +
+          (students.some(function(x){ return !x.preset; }) ? '<button type="button" class="btn-ghost" id="grantAll">+ Give everyone a coin</button>' : '')) : '') +
         '</div>' + rosterSection +
       '</section>' +
       '<p class="foot-note">Each coin you are given starts at a set number of points. From then on it rides Bitcoin: your coin’s value swings <strong>'+LEVERAGE+'&times;</strong> Bitcoin’s move since you got it, so a 3% Bitcoin day moves your coin '+(3*LEVERAGE)+'% (it never drops below 0). ' +
@@ -230,6 +231,26 @@
         if(res && res.ok){ state = toStateShape(res); i++; next(); }
         else showToast('Could not save the roster: ' + ((res && res.error) || 'unknown error'));
       }).catch(function(){ showToast('Could not reach the server.'); });
+    })();
+  }
+
+  /* teacher: one coin for every saved student, same points for all */
+  function grantAll(btn){
+    var list = (state.students || []).filter(function(x){ return !x.preset; });
+    if(!list.length) return;
+    var raw = window.prompt('Points per coin for all ' + list.length + ' students:', '2');
+    if(raw === null) return;
+    var pts = Number(raw);
+    if(!(pts > 0) || pts > 1000){ showToast('Enter a number from 1 to 1000.'); return; }
+    if(!window.confirm('Give each of the ' + list.length + ' students one coin worth ' + pts + ' points?')) return;
+    btn.disabled = true; var i = 0;
+    (function next(){
+      if(i >= list.length){ refresh(); showToast('Gave ' + list.length + ' coins.'); return; }
+      btn.textContent = 'Granting ' + (i+1) + ' of ' + list.length + '…';
+      apiPost('grantCoin', {studentId: list[i].id, points: pts}).then(function(res){
+        if(res && res.ok){ state = toStateShape(res); i++; next(); }
+        else { showToast('Stopped after ' + i + ': ' + ((res && res.error) || 'unknown error')); refresh(); }
+      }).catch(function(){ showToast('Stopped after ' + i + ': could not reach the server.'); refresh(); });
     })();
   }
 
@@ -301,6 +322,7 @@
     var si = document.getElementById('signIn'); if(si) si.addEventListener('click', signIn);
     var so = document.getElementById('signOut'); if(so) so.addEventListener('click', signOut);
 
+    var ga = document.getElementById('grantAll'); if(ga) ga.addEventListener('click', function(){ grantAll(ga); });
     var addForm = document.getElementById('addStudentForm');
     if(addForm) addForm.addEventListener('submit', function(e){
       e.preventDefault();
